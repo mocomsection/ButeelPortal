@@ -4,7 +4,10 @@ import { ArrowDownToLine, Settings, Check, X, AlertCircle, CheckCircle2, Clock, 
 import { Card } from "@/components/ui/Card";
 import { WITHDRAWALS_DATA, WITHDRAW_STATUS } from "@/data/revenue";
 import { AVAILABLE_BALANCE, fmtMoney, thCls, thRCls, tdBoldR, tdRCls } from "./revenueUtils";
-import { getAccountState } from "@/data/ob-state";
+import { useAccountState } from "@/data/ob-state";
+import { pendingAgreements } from "@/data/account-policy";
+import { AgreementReminder } from "@/components/ui/AgreementReminder";
+import * as Dialog from "@radix-ui/react-dialog";
 
 interface WithdrawTabProps {
   onWithdrawRequest: () => void;
@@ -13,20 +16,19 @@ interface WithdrawTabProps {
 
 function KycModal({ onClose, onGoAccount }: { onClose: () => void; onGoAccount: () => void }) {
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-      onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-xl border border-border max-w-sm w-full p-6"
-        onClick={e => e.stopPropagation()}>
+    <Dialog.Root open onOpenChange={value => { if (!value) onClose(); }}><Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[210] bg-black/40 backdrop-blur-sm" />
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-[211] max-h-[calc(100dvh-32px)] w-[calc(100%-32px)] max-w-sm -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-xl outline-none">
         <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto mb-4">
           <ShieldAlert size={26} className="text-amber-600" />
         </div>
-        <h3 className="text-lg font-extrabold text-center text-zinc-900 mb-2">
-          KYC баталгаажуулалт шаардлагатай
-        </h3>
-        <p className="text-sm text-zinc-500 text-center leading-relaxed mb-6">
+        <Dialog.Title className="mb-2 text-center text-base font-semibold text-foreground">
+          E-Mongolia баталгаажуулалт шаардлагатай
+        </Dialog.Title>
+        <Dialog.Description className="text-sm text-zinc-500 text-center leading-relaxed mb-6">
           Татах хүсэлт гаргахын тулд эхлээд аккаунтын мэдээлэл болон
           баталгаажуулалтаа дуусгана уу.
-        </p>
+        </Dialog.Description>
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-5">
           <p className="text-xs font-bold text-amber-700 mb-1.5">Дуусгах шаардлагатай:</p>
           <ul className="space-y-1">
@@ -53,18 +55,24 @@ function KycModal({ onClose, onGoAccount }: { onClose: () => void; onGoAccount: 
             Болих
           </button>
         </div>
-      </div>
-    </div>
+      </Dialog.Content>
+    </Dialog.Portal></Dialog.Root>
   );
 }
 
 export function WithdrawTab({ onWithdrawRequest, onDetailClick }: WithdrawTabProps) {
   const navigate = useNavigate();
   const [showKycModal, setShowKycModal] = useState(false);
-  const kycVerified = getAccountState().kycVerified;
+  const account = useAccountState();
+  const kycVerified = account.kycVerified;
+  const [showAgreementModal, setShowAgreementModal] = useState(false);
 
   const handleWithdrawClick = () => {
     if (AVAILABLE_BALANCE < 100000) return;
+    if (pendingAgreements(account).length) {
+      setShowAgreementModal(true);
+      return;
+    }
     if (!kycVerified) {
       setShowKycModal(true);
     } else {
@@ -74,6 +82,7 @@ export function WithdrawTab({ onWithdrawRequest, onDetailClick }: WithdrawTabPro
 
   return (
     <div className="space-y-5">
+      <AgreementReminder source="withdraw" open={showAgreementModal} onOpenChange={setShowAgreementModal} />
       {showKycModal && (
         <KycModal
           onClose={() => setShowKycModal(false)}

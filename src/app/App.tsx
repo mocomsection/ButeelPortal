@@ -1,2 +1,2 @@
 import { makePage } from "./makePage";
-export default makePage("/login");
+export default makePage("/account?tab=agreements");

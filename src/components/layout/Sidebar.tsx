@@ -1,5 +1,5 @@
 import { useNavigate, useLocation } from "react-router";
-import { patchAccountState } from "@/data/ob-state";
+import { setAccountSandbox } from "@/data/ob-state";
 import buteelLogo from "@/imports/Artboard_1.png";
 import { TrendingUp, User, HelpCircle, X, LogOut, Disc3, BookOpen, Film, Users, BarChart2, Wallet, Settings } from "lucide-react";
 
@@ -105,7 +105,7 @@ export function Sidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () =>
 
         {/* Bottom: logout */}
         <div className="px-3 py-3 flex-shrink-0">
-          <button type="button" onClick={() => { patchAccountState({ kycVerified: false }); onClose?.(); navigate("/login"); }}
+          <button type="button" onClick={() => { setAccountSandbox(null); onClose?.(); navigate("/login"); }}
             className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-white/32 hover:bg-white/[0.05] hover:text-white/60 transition-all">
             <LogOut size={15} className="flex-shrink-0" />Гарах
           </button>

@@ -11,7 +11,8 @@ import { ContractPartyInfo } from "@/components/ui/ContractPartyInfo";
 import { SuccessDialog } from "@/components/ui/SuccessDialog";
 import { OB_CONTRACTS } from "@/data/agreements";
 import { CMS_AGREEMENTS } from "@/data/cms-agreements";
-import { getAccountState, addSignedContract, patchAccountState } from "@/data/ob-state";
+import { getAccountState, addSignedContract, patchAccountState, useAccountState, CURRENT_AGREEMENT_VERSION } from "@/data/ob-state";
+import { isAgreementCurrent } from "@/data/account-policy";
 import type { ContractId } from "@/data/ob-state";
 
 type SignStep = "read" | "sign";
@@ -45,21 +46,20 @@ export default function DistributionAgreementScreen() {
   const [searchParams] = useSearchParams();
   const contractParam = searchParams.get("contract");
 
-  const [accState, setAccState] = useState(() => getAccountState());
+  const accState = useAccountState();
   const [expanded, setExpanded]   = useState<string | null>(null);
   const [signing, setSigning]     = useState<string | null>(null);
   const [signedSuccess, setSignedSuccess] = useState<DisplayContract | null>(null);
   const signerName = [accState.lastName, accState.firstName].filter(Boolean).join(" ");
   const contractParty = {
-    name: accState.accountType === "org" ? accState.partyName || "Steppe Records ХХК" : signerName,
+    name: accState.accountType === "org" ? accState.partyName || "" : signerName,
     register: accState.partyRegister || "",
     signerName,
     accountType: accState.accountType ?? "individual" as const,
   };
+  const partyReady = !!accState.firstName.trim() && !!accState.lastName.trim() && !!contractParty.name.trim() && !!contractParty.register.trim();
   const [signStates, setSignStates] = useState<Record<string, SignState>>({});
-  const [signedCmsIds, setSignedCmsIds] = useState<string[]>(() =>
-    Object.keys(getAccountState().signatures ?? {}).filter(id => CMS_AGREEMENTS.some(contract => contract.id === id))
-  );
+  const signedCmsIds = CMS_AGREEMENTS.filter(c => isAgreementCurrent(accState, c.id)).map(c => c.id);
 
   const scrollRefs   = useRef<Record<string, HTMLDivElement | null>>({});
   const canvasRefs   = useRef<Record<string, HTMLCanvasElement | null>>({});
@@ -67,7 +67,7 @@ export default function DistributionAgreementScreen() {
   const hasInkRef = useRef(false);
   const lastPosRef    = useRef({ x: 0, y: 0 });
 
-  const obSignedIds = accState.signedContracts;
+  const obSignedIds = accState.signedContracts.filter(id => isAgreementCurrent(accState, id));
 
   // Build normalised list
   const allContracts: DisplayContract[] = [
@@ -186,17 +186,14 @@ export default function DistributionAgreementScreen() {
   const handleSubmit = (c: DisplayContract) => {
     const ss = getSignState(c.id);
     const effectiveSig = ss.signature;
-    if (!ss.agreed || !effectiveSig || !signerName.trim()) return;
+    if (!ss.agreed || !ss.scrolledToBottom || !effectiveSig.startsWith("data:image/png;base64,") || !partyReady) return;
 
     if (c.isCms) {
       const updated = [...signedCmsIds, c.id];
       sessionStorage.setItem("signedCms", JSON.stringify(updated));
-      setSignedCmsIds(updated);
-      patchAccountState({ signatures: { ...accState.signatures, [c.id]: effectiveSig }, contractParties: { ...accState.contractParties, [c.id]: contractParty }, signedDates: { ...accState.signedDates, [c.id]: new Date().toISOString().split("T")[0] } });
-      setAccState(getAccountState());
+      patchAccountState({ signatures: { ...accState.signatures, [c.id]: effectiveSig }, contractParties: { ...accState.contractParties, [c.id]: contractParty }, signedDates: { ...accState.signedDates, [c.id]: new Date().toISOString().split("T")[0] }, signedVersions: { ...accState.signedVersions, [c.id]: CURRENT_AGREEMENT_VERSION } });
     } else {
       addSignedContract(c.id as ContractId, "", effectiveSig, contractParty);
-      setAccState(getAccountState());
     }
 
     setSigning(null);
@@ -209,7 +206,13 @@ export default function DistributionAgreementScreen() {
 
   return (
     <Shell title={isSingleMode ? (visibleContracts[0]?.name ?? "Гэрээ") : "Гэрээнүүд"}>
-      <SuccessDialog open={!!signedSuccess} title="Гэрээ амжилттай байгууллаа" description={`${signedSuccess?.name ?? "Гэрээ"}-д гарын үсэг зурж баталгаажууллаа. ${signedSuccess?.isCms ? "Баталгаажсан гэрээг гэрээний хэсгээс харах боломжтой." : `Одоо аккаунтын мэдээлэл хэсэгт ${signedSuccess?.id === "music" ? "лейбл" : signedSuccess?.id === "film" ? "продакшн" : "нийтлэгч"} нэмэх хүсэлтээ үүсгэнэ үү.`}`} buttonLabel={signedSuccess?.isCms ? "Дуусгах" : "Мэдээлэл хэсэгт очих"} onContinue={() => { const contract = signedSuccess; setSignedSuccess(null); navigate(contract?.isCms ? "/account?tab=agreements" : `/account?tab=info&setup=${contract?.id}`); }} />
+      <SuccessDialog
+        open={!!signedSuccess}
+        title="Гэрээний гарын үсэг хадгалагдлаа"
+        description={`${signedSuccess?.name ?? "Гэрээ"}-ний шинэ хувилбарт таны гарын үсгийг хадгаллаа. ${!accState.kycVerified ? "Банкны хэсгийг нээхийн тулд дараагийн алхамд E-Mongolia-аар баталгаажуулна уу." : "Гэрээний хэсгээс шинэчлэгдсэн төлөвөө шалгах боломжтой."}`}
+        buttonLabel={!accState.kycVerified ? "Баталгаажуулалт руу очих" : "Гэрээнүүд рүү буцах"}
+        onContinue={() => { setSignedSuccess(null); navigate(!accState.kycVerified ? "/account?tab=info" : "/account?tab=agreements"); }}
+      />
       <div className="max-w-3xl space-y-5">
         <button type="button" onClick={() => navigate("/account")}
           className="flex items-center gap-2 text-sm text-zinc-500 hover:text-zinc-700 transition-colors">
@@ -402,7 +405,7 @@ export default function DistributionAgreementScreen() {
                             </div>
                           </div>
 
-                          {!signerName && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Гэрээнд гарын үсэг зурахын өмнө профайлын овог, нэрээ бүрэн оруулна уу.</p>}
+                          {!partyReady && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="text-xs leading-5 text-amber-800">Гарын үсэг зурахын өмнө профайлын овог, нэр болон аккаунтын нэр, регистрийг бүрэн оруулна уу.</p><button onClick={() => navigate("/account?tab=info")} className="mt-2 min-h-9 text-sm font-semibold text-primary">Аккаунтын мэдээлэлд очих</button></div>}
                           <label className={`flex items-center gap-3 p-3.5 rounded-xl border transition-colors cursor-pointer ${
                             ss.agreed ? "border-primary/30 bg-primary/5" : "border-zinc-200 hover:border-zinc-300 bg-white"
                           }`}>
@@ -420,7 +423,7 @@ export default function DistributionAgreementScreen() {
 
                           <div className="flex gap-3">
                             <Btn variant="secondary" onClick={() => patchSign(c.id, { step: "read" })}>Буцах</Btn>
-                            <Btn full disabled={!canSubmit || !signerName.trim()} onClick={() => handleSubmit(c)}>
+                            <Btn full disabled={!canSubmit || !partyReady} onClick={() => handleSubmit(c)}>
                               Гэрээ баталгаажуулах
                             </Btn>
                           </div>

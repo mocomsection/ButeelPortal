@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
   User, CreditCard, AlertCircle, Clock, CheckCircle2,
@@ -20,7 +20,8 @@ import { SuccessDialog } from "@/components/ui/SuccessDialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import { OB_CONTRACTS } from "@/data/agreements";
 import { CMS_AGREEMENTS } from "@/data/cms-agreements";
-import { getAccountState, patchAccountState } from "@/data/ob-state";
+import { getAccountState, patchAccountState, useAccountState, isAccountSandbox } from "@/data/ob-state";
+import { canAccessBank, isAgreementCurrent, pendingAgreements } from "@/data/account-policy";
 
 type AccountTab = "info" | "agreements" | "bank" | "security";
 
@@ -55,15 +56,25 @@ const ACCOUNT_LOG = [
 export default function AccountStatusScreen() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const accState = getAccountState();
+  const accState = useAccountState();
+  const pending = pendingAgreements(accState);
 
   const [demoAccType, setDemoAccType] = useState<"individual" | "org">(() => getAccountState().accountType || "individual");
   const [mongoVerified, setMongoVerified]       = useState(() => getAccountState().kycVerified);
+  const [kycMessage, setKycMessage] = useState("");
   const [showLabelRequest, setShowLabelRequest] = useState(() => ["music", "film", "audiobook"].includes(searchParams.get("setup") ?? ""));
   const initialTab = (searchParams.get("tab") as AccountTab | null) ?? "info";
   const [tab, setTab] = useState<AccountTab>(
     TABS.some(t => t.id === initialTab) ? initialTab : "info"
   );
+  useEffect(() => {
+    const target = searchParams.get("tab") as AccountTab;
+    if (TABS.some(t => t.id === target)) setTab(target);
+  }, [searchParams]);
+  useEffect(() => {
+    setMongoVerified(accState.kycVerified);
+    setDemoAccType(accState.accountType ?? "individual");
+  }, [accState.kycVerified, accState.accountType]);
   const [vatPayer, setVatPayer] = useState(() => getAccountState().vatPayer);
 
   const [bankHolderName, setBankHolderName] = useState("");
@@ -85,12 +96,7 @@ export default function AccountStatusScreen() {
   interface LabelRequest { id: string; name: string; status: LabelReqStatus; }
   const [labelRequests, setLabelRequests] = useState<LabelRequest[]>([]);
 
-  const [signedCmsIds] = useState<string[]>(() => {
-    try {
-      const saved = Object.keys(getAccountState().signatures ?? {}).filter(id => CMS_AGREEMENTS.some(contract => contract.id === id));
-      return Array.isArray(saved) ? saved.filter((value): value is string => typeof value === "string") : [];
-    } catch { return []; }
-  });
+  const signedCmsIds = CMS_AGREEMENTS.filter(c => isAgreementCurrent(accState, c.id)).map(c => c.id);
 
   const isOrg = demoAccType === "org";
   const accInfo = isOrg
@@ -105,20 +111,20 @@ export default function AccountStatusScreen() {
   const bankNameMismatch = bankHolderName.trim() !== "" && bankHolderName.trim() !== accInfo.name;
   const setupSteps: { label: string; done: boolean; target: AccountTab }[] = [
     { label: "Баталгаажуулалт", done: mongoVerified, target: "info" },
-    { label: "Гэрээ", done: accState.signedContracts.length > 0, target: "agreements" },
+    { label: "Гэрээ", done: pending.length === 0, target: "agreements" },
     { label: "Банкны данс", done: bankSubmitted, target: "bank" },
   ];
   const completionPct = Math.round(setupSteps.filter(step => step.done).length / setupSteps.length * 100);
 
   const tabStatus: Record<AccountTab, "ok" | "warn" | "none"> = {
     info:       mongoVerified ? "ok" : "warn",
-    agreements: accState.signedContracts.length > 0 ? "ok" : "warn",
+    agreements: pending.length === 0 ? "ok" : "warn",
     bank:       bankSubmitted ? "ok" : "warn",
     security:   "none",
   };
 
   // Signed contracts from account state (fallback: demo shows music signed)
-  const signedIds: string[] = accState.signedContracts;
+  const signedIds: string[] = accState.signedContracts.filter(id => isAgreementCurrent(accState, id));
 
   const printContract = (title: string, text: string, signedDate: string) => {
     const win = window.open("", "_blank");
@@ -437,11 +443,15 @@ export default function AccountStatusScreen() {
                         <AlertCircle size={15} className="mt-0.5 shrink-0 text-amber-600" />
                         <p className="text-xs leading-relaxed text-amber-800/80">Аккаунтын мэдээлэл E-Mongolia-тай таарахгүй бол баталгаажуулалт амжилтгүй болж болно.</p>
                       </div>
-                      <button type="button" onClick={() => { setMongoVerified(true); patchAccountState({ kycVerified: true, kycVerifiedAt: new Date().toISOString() }); }}
+                      <button type="button" onClick={() => {
+                        if (isAccountSandbox()) patchAccountState({ kycVerified: true, kycVerifiedAt: new Date().toISOString() });
+                        else setKycMessage("E-Mongolia үйлчилгээ хараахан холбогдоогүй. Туршилтын widget ашиглан урсгалыг шалгана уу. Бодит баталгаажуулалт хийгдээгүй.");
+                      }}
                         className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-sm font-bold text-white transition-opacity hover:opacity-90"
                         style={{ background: "linear-gradient(135deg,#1565C0,#0D47A1)" }}>
                         <Shield size={13} />E-Mongolia-аар баталгаажуулах
                       </button>
+                      {kycMessage && <p role="status" className="text-xs leading-5 text-amber-800">{kycMessage}</p>}
                     </div>
                   )}
                 </div>
@@ -532,6 +542,37 @@ export default function AccountStatusScreen() {
         {/* ══ ГЭРЭЭ ══ */}
         {tab === "agreements" && (
           <div className="space-y-4">
+            <Card className="overflow-hidden border-primary/15 p-5 sm:p-6">
+              <div className="flex items-start gap-4">
+                <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary">{pending.length ? <FileText size={21} /> : <CheckCircle2 size={21} />}</div>
+                <div className="min-w-0">
+                  <h2 className="text-lg font-semibold">{pending.length ? "Гэрээний шинэчлэл" : "Гэрээ шинэчлэгдсэн"}</h2>
+                  <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{pending.length ? `${pending.length} гэрээ шинэчлэх шаардлагатай. Шинэчилсэн нөхцөлтэй танилцаж, гарын үсэг зурна уу.` : "Танд хамаарах бүх гэрээний шинэ хувилбарт гарын үсэг зурсан байна."}</p>
+                </div>
+              </div>
+              <div className="mt-5 grid gap-3 border-t border-border pt-5 sm:grid-cols-3">
+                {([
+                  { label: "Гэрээ шинэчлэх", done: !pending.length, target: "agreements", targetLabel: "Гэрээ" },
+                  { label: "E-Mongolia", done: accState.kycVerified, target: "info", targetLabel: "Мэдээлэл" },
+                  { label: "Банкны эрх", done: canAccessBank(accState), target: "bank", targetLabel: "Банк" },
+                ] as const).map((step, i) => (
+                  <button
+                    key={step.label}
+                    type="button"
+                    disabled={!step.done}
+                    aria-label={step.done ? `${step.label} — ${step.targetLabel} хэсэгт очих` : `${step.label} — Дуусаагүй`}
+                    onClick={() => {
+                      setTab(step.target);
+                      navigate(`/account?tab=${step.target}`);
+                    }}
+                    className="group flex min-h-9 min-w-0 items-center gap-2.5 rounded-lg text-left transition-colors enabled:cursor-pointer enabled:hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-default"
+                  >
+                    <span className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs ${step.done ? "bg-emerald-50 text-emerald-700" : "bg-secondary text-primary"}`} aria-hidden="true">{step.done ? <Check size={13} /> : i + 1}</span>
+                    <span className="text-xs font-medium text-foreground group-enabled:group-hover:text-primary">{step.label}</span>
+                  </button>
+                ))}
+              </div>
+            </Card>
             {/* Status summary */}
             <div className="flex items-center gap-3">
               <div className="flex-1">
@@ -585,7 +626,7 @@ export default function AccountStatusScreen() {
                       <button type="button"
                         onClick={() => navigate(`/account/agreement?contract=${c.id}`)}
                         className="flex items-center gap-1.5 text-xs font-bold text-amber-700 border border-amber-200 bg-amber-50 px-3 h-7 rounded-lg hover:bg-amber-100 transition-colors flex-shrink-0">
-                        Гэрээ байгуулах
+                        {accState.signatures?.[c.id] ? "Гэрээ шинэчлэх" : "Гэрээ байгуулах"}
                       </button>
                     )}
                   </div>
@@ -623,7 +664,7 @@ export default function AccountStatusScreen() {
                       <button type="button"
                         onClick={() => navigate(`/account/agreement?contract=${c.id}`)}
                         className="flex items-center gap-1.5 text-xs font-bold text-zinc-700 border border-border bg-white px-3 h-7 rounded-lg hover:bg-muted/60 transition-colors flex-shrink-0">
-                        Гэрээ байгуулах
+                        {accState.signatures?.[c.id] ? "Гэрээ шинэчлэх" : "Гэрээ байгуулах"}
                       </button>
                     )}
                   </div>
@@ -635,19 +676,19 @@ export default function AccountStatusScreen() {
 
         {/* ══ БАНК ══ */}
         {tab === "bank" && (
-          !mongoVerified ? (
+          !canAccessBank(accState) ? (
             <Card className="p-8 text-center">
               <div className="w-14 h-14 rounded-2xl bg-muted flex items-center justify-center mx-auto mb-4">
                 <Lock size={22} className="text-muted-foreground" />
               </div>
               <p className="font-bold text-foreground mb-2">Баталгаажуулалт шаардлагатай</p>
               <p className="text-sm text-muted-foreground mb-5 max-w-xs mx-auto leading-relaxed">
-                Банкны мэдээлэл нэмэхийн өмнө <strong>Мэдээлэл</strong> хэсэгт E-Mongolia-аар баталгаажуулна уу.
+                {pending.length ? "Банкны хэсгийг нээхийн өмнө шаардлагатай гэрээнүүдээ шинэчилнэ үү." : "Гэрээ шинэчлэгдсэн ч банкны мэдээлэл нэмэхийн өмнө E-Mongolia-аар баталгаажуулах шаардлагатай."}
               </p>
-              <button type="button" onClick={() => setTab("info")}
+              <button type="button" onClick={() => setTab(pending.length ? "agreements" : "info")}
                 className="inline-flex items-center gap-2 text-sm font-bold text-white px-5 py-2.5 rounded-xl hover:opacity-90 transition-opacity"
                 style={{ background: "linear-gradient(135deg, var(--primary), color-mix(in srgb, var(--primary) 80%, #000))" }}>
-                Мэдээлэл хэсэгт очих <ArrowUpRight size={14} />
+                {pending.length ? "Гэрээ хэсэгт очих" : "Баталгаажуулах"} <ArrowUpRight size={14} />
               </button>
             </Card>
           ) : (

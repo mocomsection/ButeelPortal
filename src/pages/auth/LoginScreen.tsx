@@ -58,7 +58,7 @@ export default function LoginScreen() {
             <div className="flex justify-end -mt-1">
               <button className="text-sm text-primary hover:text-primary/80 font-medium">Нууц үгээ мартсан?</button>
             </div>
-            <Btn full size="lg" onClick={() => navigate("/dashboard")}>Нэвтрэх</Btn>
+            <Btn full size="lg" onClick={() => { sessionStorage.setItem("buteel_login_session", String(Date.now())); navigate("/dashboard"); }}>Нэвтрэх</Btn>
           </div>
 
           <div className="mt-8 pt-6 border-t border-zinc-100 text-center">

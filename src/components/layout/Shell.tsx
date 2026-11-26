@@ -4,6 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import buteelLogo from "@/imports/Artboard_1.png";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
+import { AccountConditions } from "./AccountConditions";
 
 export function Shell({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: React.ReactNode; children: React.ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -25,6 +26,7 @@ export function Shell({ title, subtitle, action, children }: { title: string; su
   return (
     <div className="h-dvh bg-background flex overflow-hidden">
       <Sidebar />
+      <AccountConditions />
       <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" />

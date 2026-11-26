@@ -14,9 +14,11 @@ interface SelectInputProps {
   className?: string;
   variant?: "default" | "attached";
   compact?: boolean;
+  id?: string;
+  "aria-labelledby"?: string;
 }
 
-export function SelectInput({ value, onChange, options, placeholder = "Сонгох", className = "", variant = "default", compact = false }: SelectInputProps) {
+export function SelectInput({ value, onChange, options, placeholder = "Сонгох", className = "", variant = "default", compact = false, id, "aria-labelledby": labelledBy }: SelectInputProps) {
   const normalized = options.map(option => typeof option === "string" ? { value: option, label: option } : option).filter(option => option.value !== "");
   const selected = normalized.find(option => option.value === value);
   const attached = variant === "attached";
@@ -24,7 +26,7 @@ export function SelectInput({ value, onChange, options, placeholder = "Сонг�
   return (
     <div className={`relative ${attached ? "max-w-[48%] shrink-0" : ""} ${className}`}>
       <Select.Root value={selected?.value || ""} onValueChange={onChange}>
-        <Select.Trigger aria-label={attached ? "Нэр бичих хэл" : placeholder}
+        <Select.Trigger id={id} aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : attached ? "Нэр бичих хэл" : placeholder}
           className={attached
             ? "group flex h-full w-full min-w-[90px] cursor-pointer items-center justify-between gap-2 border-0 border-l border-border bg-secondary px-3 py-2 text-[11px] font-extrabold text-primary outline-none transition-colors hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary data-[state=open]:border-primary"
             : compact
